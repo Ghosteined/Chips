@@ -1,0 +1,170 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Chips Pack - Mobile & PC Friendly</title>
+<style>
+  #packContainer { margin: 20px; }
+  #pack { width: 100%; cursor: pointer; user-select: none; }
+  #counter { text-align: center; font-family: serif; font-size: 1.2em; margin-top: 0.5em; }
+</style>
+</head>
+<body>
+
+<div id="packContainer">
+  <img id="pack" src="images/chips_pack.png" alt="Chips Pack" draggable="false">
+  <div id="counter">Chips left: <span id="leftCount">10</span></div>
+
+  <style>
+    #counter {
+      user-select: none; /* Standard */
+      -webkit-user-select: none; /* Safari */
+      -moz-user-select: none; /* Firefox */
+      -ms-user-select: none; /* IE/Edge */
+    }
+  </style>
+</div>
+
+<script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+<script>
+(function(){
+  const isMobile = /Mobi|Android/i.test(navigator.userAgent);
+  const packContainer = document.getElementById('packContainer');
+  const pack = document.getElementById('pack');
+  const leftCountEl = document.getElementById('leftCount');
+  let left = 10, online = true;
+
+  // --- Resize pack ---
+  function updatePackSize(){
+    const minScreen = Math.min(window.innerWidth, window.innerHeight);
+    packContainer.style.width = (minScreen*0.25)+'px';
+  }
+  updatePackSize();
+  window.addEventListener('resize', updatePackSize);
+
+  // --- Drag & chip variables ---
+  let carryPending = false;       // For mobile tap-to-place
+  let draggingChip = null;        // Current dragged chip
+  let dragOffsetX = 0, dragOffsetY = 0;
+
+  const chipImage = new Image();
+  chipImage.src = 'images/chips.png';
+
+  const socket = io(`${window.location.protocol}//${window.location.hostname}:${window.location.port}`, {
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 1000
+  });
+
+  socket.on('connect', ()=>{ online=true; pack.style.visibility='visible'; leftCountEl.textContent=left; });
+  socket.on('disconnect', ()=>{ online=false; pack.style.visibility='hidden'; leftCountEl.textContent=0; });
+  socket.on('update', data => { left=data.chips_left; leftCountEl.textContent=left; });
+
+  // --- Chip creation ---
+  function createChip(x, y){
+    const chip = document.createElement('img');
+    chip.src = chipImage.src;
+    chip.width = 48;
+    chip.style.position = 'absolute';
+    chip.style.left = (x-24)+'px';
+    chip.style.top = (y-24)+'px';
+    chip.style.cursor = 'pointer';
+    chip.draggable = false;
+
+    let chipDragStartX=0, chipDragStartY=0;
+
+    chip.addEventListener('pointerdown', ev => {
+      ev.preventDefault();
+      chip.setPointerCapture(ev.pointerId);
+      chipDragStartX = ev.clientX;
+      chipDragStartY = ev.clientY;
+      dragOffsetX = ev.clientX - chip.getBoundingClientRect().left;
+      dragOffsetY = ev.clientY - chip.getBoundingClientRect().top;
+      draggingChip = chip;
+    });
+
+    chip.addEventListener('pointerup', ev => {
+      if (!draggingChip) return;
+      let dx = ev.clientX - chipDragStartX;
+      let dy = ev.clientY - chipDragStartY;
+      // Remove chip if it was just a click (small move)
+      if (Math.abs(dx) <= 5 && Math.abs(dy) <= 5 && chip.parentNode) {
+        chip.parentNode.removeChild(chip);
+      }
+      draggingChip = null;
+    });
+
+    document.body.appendChild(chip);
+    return chip;
+  }
+
+  // --- Desktop: pick / drag pack ---
+  if (!isMobile) {
+    let dragging = false, tempChip = null, threshold = 5;
+    let dragStartX = 0, dragStartY = 0;
+
+    pack.addEventListener('dragstart', e=>e.preventDefault());
+
+    pack.addEventListener('pointerdown', ev => {
+      if(left <= 0 || !online) return;
+      dragging = true;
+      dragStartX = ev.clientX; dragStartY = ev.clientY;
+    });
+
+    document.addEventListener('pointermove', ev => {
+      if(dragging && (Math.abs(ev.clientX - dragStartX) > threshold || Math.abs(ev.clientY - dragStartY) > threshold) && !tempChip) {
+        tempChip = createChip(ev.pageX, ev.pageY);
+        if(online) socket.emit('use_chip');
+      }
+      if(tempChip){
+        tempChip.style.left = (ev.pageX-24)+'px';
+        tempChip.style.top = (ev.pageY-24)+'px';
+      }
+      if(draggingChip){
+        draggingChip.style.left = (ev.pageX - dragOffsetX)+'px';
+        draggingChip.style.top = (ev.pageY - dragOffsetY)+'px';
+      }
+    });
+
+    document.addEventListener('pointerup', ev => {
+      dragging = false;
+      tempChip = null;
+      draggingChip = null;
+    });
+  }
+
+  // --- Mobile: tap to carry & place ---
+  if (isMobile) {
+    pack.addEventListener('click', ev => {
+      if(left > 0 && online){
+        carryPending = true;
+        socket.emit('use_chip');
+      }
+    });
+
+    document.addEventListener('click', ev => {
+      if(carryPending && ev.target !== pack){
+        let chip = createChip(ev.pageX, ev.pageY);
+        carryPending = false;
+      }
+    });
+  }
+
+  // --- Dragging existing chips ---
+  document.addEventListener('pointermove', ev => {
+    if(draggingChip){
+      draggingChip.style.left = (ev.pageX - dragOffsetX)+'px';
+      draggingChip.style.top = (ev.pageY - dragOffsetY)+'px';
+    }
+  });
+
+  document.addEventListener('touchmove', ev => {
+    if(draggingChip) ev.preventDefault();
+  }, {passive:false});
+
+  // --- Safety: always clear dragging on pointerup ---
+  document.addEventListener('pointerup', ev => { draggingChip = null; });
+
+})();
+</script>
+</body>
+</html>
